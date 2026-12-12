@@ -11,6 +11,7 @@ import (
 	"errors"
 	"math/big"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -240,9 +241,10 @@ func TestJitterBounds(t *testing.T) {
 func TestGetClientCertificateConcurrentWithRenew(t *testing.T) {
 	f := newFixture(t)
 	r := f.renewer(t)
-	// Always due: clock far ahead of any issued cert's renew window.
+	// Every issued cert expires within RenewBefore of the clock, so every
+	// renewIfDue call renews.
 	f.clk.set(f.clk.now().Add(481 * time.Hour))
-	f.iss.set(f.conn.Hex(), f.clk.now().Add(500*time.Hour), nil)
+	f.iss.set(f.conn.Hex(), f.clk.now().Add(100*time.Hour), nil)
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -262,6 +264,7 @@ func TestGetClientCertificateConcurrentWithRenew(t *testing.T) {
 					return
 				}
 				_ = r.NotAfter()
+				runtime.Gosched()
 			}
 		}()
 	}
@@ -270,8 +273,11 @@ func TestGetClientCertificateConcurrentWithRenew(t *testing.T) {
 			t.Error(err)
 		}
 		f.clk.set(f.clk.now().Add(time.Hour))
-		f.iss.set(f.conn.Hex(), f.clk.now().Add(500*time.Hour), nil)
+		f.iss.set(f.conn.Hex(), f.clk.now().Add(100*time.Hour), nil)
 	}
 	close(stop)
 	wg.Wait()
+	if got := f.iss.calls.Load(); got != 21 {
+		t.Fatalf("issuer calls %d, want 21 (initial + 20 renewals)", got)
+	}
 }

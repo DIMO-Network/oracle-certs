@@ -108,7 +108,16 @@ func fetchRoot(ctx context.Context, stepca, fingerprint string) (*x509.CertPool,
 	if err != nil {
 		return nil, err
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	// The root endpoint is served by the CA itself, whose chain the system trust
+	// store does not know. Trust comes only from the sha256 check below, as in
+	// smallstep's own bootstrap. This insecure client is local to this fetch.
+	insecure := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec
+		},
+	}
+	resp, err := insecure.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch root: %w", err)
 	}
