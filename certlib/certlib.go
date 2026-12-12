@@ -180,7 +180,7 @@ func (c *CertLib) getOauthToken(ethAddress *common.Address, privateKey *ecdsa.Pr
 
 	if resp.StatusCode != http.StatusOK {
 		challengeBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("unexpected status code: %d, expected: %d, response body: %s", resp.StatusCode, http.StatusOK, string(challengeBody))
+		return "", fmt.Errorf("unexpected status code: %d, expected: %d, response body: %s", resp.StatusCode, http.StatusOK, truncateBody(challengeBody))
 	}
 
 	body, err = io.ReadAll(resp.Body)
@@ -194,6 +194,16 @@ func (c *CertLib) getOauthToken(ethAddress *common.Address, privateKey *ecdsa.Pr
 	}
 
 	return tokenResp.AccessToken, nil
+}
+
+const maxErrBody = 300
+
+// truncateBody caps an upstream error body so it cannot flood logs.
+func truncateBody(b []byte) string {
+	if len(b) <= maxErrBody {
+		return string(b)
+	}
+	return string(b[:maxErrBody]) + "...(truncated)"
 }
 
 func (c *CertLib) signWeb3Certificate(token string, connectionAddr string, stepCAUrl string, fingerprint string) (string, string, error) {

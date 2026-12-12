@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +31,10 @@ const (
 	DefaultRenewBefore = 240 * time.Hour
 	// DefaultCheckInterval is the base interval between renewal checks.
 	DefaultCheckInterval = time.Hour
+	// DefaultIssueTimeout bounds one issuance (startup or renewal).
+	DefaultIssueTimeout = 2 * time.Minute
+	// minCheckInterval is the smallest accepted CheckInterval.
+	minCheckInterval = time.Second
 )
 
 // RenewerConfig configures a Renewer.
@@ -40,7 +45,8 @@ type RenewerConfig struct {
 	StepCAURL         string
 	CAConfigURL       string
 	RenewBefore       time.Duration // 0 -> DefaultRenewBefore
-	CheckInterval     time.Duration // 0 -> DefaultCheckInterval
+	CheckInterval     time.Duration // 0 -> DefaultCheckInterval; must be >= 1s
+	IssueTimeout      time.Duration // 0 -> DefaultIssueTimeout; bounds each issuance
 	Issuer            Issuer        // nil -> NewCertLib(NewDefaultConfig()) with Logger and HTTPClient set
 	HTTPClient        *http.Client  // nil -> &http.Client{Timeout: 30 * time.Second}
 	Logger            zerolog.Logger
@@ -67,6 +73,20 @@ func NewRenewer(ctx context.Context, cfg RenewerConfig) (*Renewer, error) {
 	if cfg.CheckInterval == 0 {
 		cfg.CheckInterval = DefaultCheckInterval
 	}
+	if cfg.IssueTimeout == 0 {
+		cfg.IssueTimeout = DefaultIssueTimeout
+	}
+	if cfg.RenewBefore < 0 {
+		return nil, fmt.Errorf("RenewBefore must not be negative, got %s", cfg.RenewBefore)
+	}
+	if cfg.CheckInterval < minCheckInterval {
+		return nil, fmt.Errorf("CheckInterval must be at least %s, got %s", minCheckInterval, cfg.CheckInterval)
+	}
+	if cfg.IssueTimeout < 0 {
+		return nil, fmt.Errorf("IssueTimeout must not be negative, got %s", cfg.IssueTimeout)
+	}
+	cfg.DexURL = strings.TrimRight(cfg.DexURL, "/")
+	cfg.StepCAURL = strings.TrimRight(cfg.StepCAURL, "/")
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -140,9 +160,30 @@ func (r *Renewer) issue(ctx context.Context) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	certPEM, keyPEM, err := r.cfg.Issuer.RequestCertificates(&r.wallet, r.cfg.WalletKey, caCfg.ClientSecret, r.cfg.DexURL, r.cfg.StepCAURL, caCfg.Fingerprint, r.cfg.ConnectionAddress.Hex())
-	if err != nil {
-		return nil, err
+	type issued struct {
+		certPEM, keyPEM string
+		err             error
+	}
+	// Buffered so an abandoned issuance goroutine can always finish; its late
+	// result is discarded.
+	resCh := make(chan issued, 1)
+	go func() {
+		c, k, e := r.cfg.Issuer.RequestCertificates(&r.wallet, r.cfg.WalletKey, caCfg.ClientSecret, r.cfg.DexURL, r.cfg.StepCAURL, caCfg.Fingerprint, r.cfg.ConnectionAddress.Hex())
+		resCh <- issued{c, k, e}
+	}()
+	timer := time.NewTimer(r.cfg.IssueTimeout)
+	defer timer.Stop()
+	var certPEM, keyPEM string
+	select {
+	case res := <-resCh:
+		if res.err != nil {
+			return nil, res.err
+		}
+		certPEM, keyPEM = res.certPEM, res.keyPEM
+	case <-ctx.Done():
+		return nil, fmt.Errorf("issuance canceled: %w", ctx.Err())
+	case <-timer.C:
+		return nil, fmt.Errorf("issuance timed out after %s", r.cfg.IssueTimeout)
 	}
 	cert, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
 	if err != nil {
@@ -154,7 +195,9 @@ func (r *Renewer) issue(ctx context.Context) (*tls.Certificate, error) {
 	}
 	cert.Leaf = leaf
 	cn := leaf.Subject.CommonName
-	if !common.IsHexAddress(cn) || common.HexToAddress(cn) != r.cfg.ConnectionAddress {
+	// DIS uses the CN string as the CloudEvent source, so require the
+	// checksummed form byte-for-byte.
+	if cn != r.cfg.ConnectionAddress.Hex() {
 		return nil, fmt.Errorf("issued certificate CN %q does not match connection address %s", cn, r.cfg.ConnectionAddress.Hex())
 	}
 	if !leaf.NotAfter.After(r.cfg.Now()) {
