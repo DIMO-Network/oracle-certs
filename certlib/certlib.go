@@ -110,7 +110,7 @@ func (c *CertLib) RequestCertificates(
 	if err != nil {
 		return "", "", fmt.Errorf("error getting token: %w", err)
 	}
-	c.Config.Logger.Info().Msgf("Token retrieved successfully: %s", token)
+	c.Config.Logger.Info().Msg("dex token retrieved")
 
 	cert, pk, err := c.signWeb3Certificate(token, connectionAddr, stepCAUrl, fingerprint)
 	if err != nil {
@@ -237,7 +237,7 @@ func (c *CertLib) signWeb3Certificate(token string, connectionAddr string, stepC
 func (c *CertLib) createSignRequest(ott string, connectionAddr string) (*api.SignRequest, crypto.PrivateKey, error) {
 	token, err := jose.ParseSigned(ott)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error parsing jwt '%s': %w", ott, err)
+		return nil, nil, fmt.Errorf("error parsing jwt: %w", err)
 	}
 	var claims authority.Claims
 	if err := token.UnsafeClaimsWithoutVerification(&claims); err != nil {

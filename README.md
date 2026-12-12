@@ -31,3 +31,23 @@ To use the library, add it to your Go project using:
 
 ```bash
 go get github.com/DIMO-Network/oracle-certs
+
+## Automatic renewal
+
+`certlib.Renewer` issues a certificate at startup and renews it before it expires (default: 240h before `NotAfter`, checked roughly hourly with jitter). A failed renewal keeps the current certificate and retries at the next check. A certificate whose CN differs from `ConnectionAddress` is rejected.
+
+```go
+key, err := certlib.ParseWalletKey(os.Getenv("WALLET_PK")) // 64 hex chars, optional 0x
+r, err := certlib.NewRenewer(ctx, certlib.RenewerConfig{
+	WalletKey:         key,
+	ConnectionAddress: common.HexToAddress(connectionAddr),
+	DexURL:            "https://auth.dimo.zone",
+	StepCAURL:         "https://cae.dimo.zone",
+	CAConfigURL:       "https://device-config.dimo.xyz",
+	Logger:            logger,
+})
+go r.Run(ctx)
+tlsCfg := &tls.Config{GetClientCertificate: r.GetClientCertificate, MinVersion: tls.VersionTLS12}
+```
+
+`example/issuecheck` issues a certificate with `WALLET_PK` and can probe a URL over mTLS (`--connection`, `--probe`).
