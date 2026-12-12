@@ -7,7 +7,6 @@ require (
 	github.com/rs/zerolog v1.34.0
 	github.com/smallstep/certificates v0.28.3
 	go.step.sm/crypto v0.67.0
-
 )
 
 require (

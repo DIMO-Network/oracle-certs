@@ -110,7 +110,7 @@ func (c *CertLib) RequestCertificates(
 	if err != nil {
 		return "", "", fmt.Errorf("error getting token: %w", err)
 	}
-	c.Config.Logger.Info().Msgf("Token retrieved successfully: %s", token)
+	c.Config.Logger.Info().Msg("dex token retrieved")
 
 	cert, pk, err := c.signWeb3Certificate(token, connectionAddr, stepCAUrl, fingerprint)
 	if err != nil {
@@ -180,7 +180,7 @@ func (c *CertLib) getOauthToken(ethAddress *common.Address, privateKey *ecdsa.Pr
 
 	if resp.StatusCode != http.StatusOK {
 		challengeBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("unexpected status code: %d, expected: %d, response body: %s", resp.StatusCode, http.StatusOK, string(challengeBody))
+		return "", fmt.Errorf("unexpected status code: %d, expected: %d, response body: %s", resp.StatusCode, http.StatusOK, truncateBody(challengeBody))
 	}
 
 	body, err = io.ReadAll(resp.Body)
@@ -194,6 +194,16 @@ func (c *CertLib) getOauthToken(ethAddress *common.Address, privateKey *ecdsa.Pr
 	}
 
 	return tokenResp.AccessToken, nil
+}
+
+const maxErrBody = 300
+
+// truncateBody caps an upstream error body so it cannot flood logs.
+func truncateBody(b []byte) string {
+	if len(b) <= maxErrBody {
+		return string(b)
+	}
+	return string(b[:maxErrBody]) + "...(truncated)"
 }
 
 func (c *CertLib) signWeb3Certificate(token string, connectionAddr string, stepCAUrl string, fingerprint string) (string, string, error) {
@@ -237,7 +247,7 @@ func (c *CertLib) signWeb3Certificate(token string, connectionAddr string, stepC
 func (c *CertLib) createSignRequest(ott string, connectionAddr string) (*api.SignRequest, crypto.PrivateKey, error) {
 	token, err := jose.ParseSigned(ott)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error parsing jwt '%s': %w", ott, err)
+		return nil, nil, fmt.Errorf("error parsing jwt: %w", err)
 	}
 	var claims authority.Claims
 	if err := token.UnsafeClaimsWithoutVerification(&claims); err != nil {
