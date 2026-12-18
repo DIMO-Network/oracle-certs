@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -180,7 +181,7 @@ func (c *CertLib) getOauthToken(ethAddress *common.Address, privateKey *ecdsa.Pr
 
 	if resp.StatusCode != http.StatusOK {
 		challengeBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("unexpected status code: %d, expected: %d, response body: %s", resp.StatusCode, http.StatusOK, truncateBody(challengeBody))
+		return "", fmt.Errorf("unexpected status code: %d, expected: %d, response body: %s", resp.StatusCode, http.StatusOK, errBody(challengeBody))
 	}
 
 	body, err = io.ReadAll(resp.Body)
@@ -197,6 +198,23 @@ func (c *CertLib) getOauthToken(ethAddress *common.Address, privateKey *ecdsa.Pr
 }
 
 const maxErrBody = 300
+
+var (
+	// tokenFieldRe matches JSON string fields whose key ends in "token"
+	// (access_token, id_token, refresh_token, ...).
+	tokenFieldRe = regexp.MustCompile(`("[A-Za-z_]*token"\s*:\s*")[^"]*(")`)
+	// jwtRe matches anything shaped like a JWT, wherever it appears.
+	jwtRe = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
+)
+
+// errBody makes an upstream error body safe to put in an error: tokens are
+// redacted (dex has answered a failed submit_challenge with an error followed
+// by a full token response), then the result is capped.
+func errBody(b []byte) string {
+	s := tokenFieldRe.ReplaceAllString(string(b), "${1}[REDACTED]${2}")
+	s = jwtRe.ReplaceAllString(s, "[REDACTED]")
+	return truncateBody([]byte(s))
+}
 
 // truncateBody caps an upstream error body so it cannot flood logs.
 func truncateBody(b []byte) string {
